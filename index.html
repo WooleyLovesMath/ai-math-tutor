@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Math Tutor</title>
+    <!-- 
+        IMPORTANT: This file requires a web server to run correctly.
+        Opening it directly from your computer (e.g., C:\...) will not work.
+        This is due to browser security policies that block connections to external
+        resources (like Firebase and MathJax) from local files.
+
+        Solution: Run a simple local server using Python.
+        1. Open your terminal or command prompt.
+        2. Navigate to the directory where this file is saved.
+        3. Run the command: python3 -m http.server
+        4. Open your browser and go to http://localhost:8000
+    -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, getDoc, setDoc, onSnapshot, collection, query, where, addDoc, getDocs, updateDoc, increment } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        
+        let db, auth;
+        let userId, userPeriod;
+        
+        // This object maps student IDs to their class period
+        const studentListsByPeriod = {
+            // 2nd Period
+            '295226': '2nd period', '295951': '2nd period', '292691': '2nd period',
+            '297119': '2nd period', '311696': '2nd period', '315223': '2nd period',
+            '345461': '2nd period', '368834': '2nd period', '338948': '2nd period',
+            '350517': '2nd period', '366539': '2nd period', '296562': '2nd period',
+            '356741': '2nd period', '297333': '2nd period', '295348': '2nd period',
+            '300542': '2nd period', '293364': '2nd period', '363503': '2nd period',
+            '366972': '2nd period', '356153': '2nd period', '324870': '2nd period',
+            '294930': '2nd period', '365512': '2nd period', '293858': '2nd period',
+            '298904': '2nd period',
+
+            // 3rd Period
+            '363517': '3rd period', '295400': '3rd period', '300778': '3rd period',
+            '363582': '3rd period', '294822': '3rd period', '293332': '3rd period',
+            '296321': '3rd period', '304102': '3rd period', '287253': '3rd period',
+            '322503': '3rd period', '364629': '3rd period', '339169': '3rd period',
+            '329681': '3rd period', '294216': '3rd period', '359728': '3rd period',
+            '293838': '3rd period', '317485': '3rd period', '295143': '3rd period',
+            '296078': '3rd period', '356355': '3rd period', '295582': '3rd period',
+            '364246': '3rd period', '295720': '3rd period',
+
+            // 5th Period
+            '340416': '5th period', '357029': '5th period', '286463': '5th period',
+            '365014': '5th period', '360666': '5th period', '291946': '5th period',
+            '321255': '5th period', '286738': '5th period', '283656': '5th period',
+            '327423': '5th period', '299917': '5th period', '354807': '5th period',
+            '361060': '5th period', '279648': '5th period', '352492': '5th period',
+            '278725': '5th period',
+
+            // 6th Period
+            '366215': '6th period', '296151': '6th period', '360872': '6th period',
+            '306078': '6th period', '284810': '6th period', '296371': '6th period',
+            '303864': '6th period', '293270': '6th period', '365703': '6th period',
+            '362378': '6th period', '358663': '6th period', '317731': '6th period',
+            '286782': '6th period', '324709': '6th period', '349174': '6th period',
+            '296991': '6th period', '296253': '6th period', '358976': '6th period',
+            '293316': '6th period', '352472': '6th period', '280115': '6th period',
+            '312718': '6th period', '278535': '6th period',
+            
+            // Ms. Wooley (Teacher)
+            '6924': 'teachers'
+        };
+
+        const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        let app = initializeApp(firebaseConfig);
+        db = getFirestore(app);
+        auth = getAuth(app);
+        
+        // Use DOMContentLoaded to ensure the button element exists before we try to attach an event listener to it.
+        document.addEventListener('DOMContentLoaded', () => {
+            const loginButton = document.getElementById('loginButton');
+            if (loginButton) {
+                loginButton.addEventListener('click', startLogin);
+            }
+        });
+
+        const startLogin = async () => {
+            const studentNumberInput = document.getElementById('studentNumberInput').value;
+            const feedbackElem = document.getElementById('login-feedback');
+            
+            if (!studentNumberInput || !studentListsByPeriod[studentNumberInput]) {
+                feedbackElem.textContent = 'Invalid student number. Please try again.';
+                return;
+            }
+
+            try {
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+                userId = auth.currentUser.uid;
+                userPeriod = studentListsByPeriod[studentNumberInput];
+                
+                const studentDocRef = doc(db, `/artifacts/${appId}/public/data/students`, userId);
+                const studentDoc = await getDoc(studentDocRef);
+
+                if (!studentDoc.exists()) {
+                    await setDoc(studentDocRef, {
+                        studentNumber: studentNumberInput,
+                        period: userPeriod,
+                        points: 0,
+                        guidedProblemsCompleted: 0,
+                        independentSolvedCorrectly: 0,
+                    });
+                }
+                
+                renderUI('guided');
+            } catch (error) {
+                console.error("Firebase auth or Firestore error:", error);
+                feedbackElem.textContent = 'An error occurred. Please try again later.';
+            }
+        };
+
+        window.renderUI = (mode) => {
+            document.querySelectorAll('body > div').forEach(div => div.classList.add('hidden'));
+            document.getElementById(mode + 'Screen').classList.remove('hidden');
+            state.mode = mode;
+
+            if (mode === 'guided') {
+                if (state.studentData.guidedProblemsCompleted >= 3) {
+                    renderUI('transition');
+                    return;
+                }
+                loadGuidedProblem();
+                updateProgressUI();
+            } else if (mode === 'independent') {
+                if (state.studentData.guidedProblemsCompleted < 3) {
+                     renderUI('guided');
+                     return;
+                }
+                if (state.currentProblemIndex < state.problems.length) {
+                    loadIndependentProblem();
+                } else {
+                    renderUI('leaderboard');
+                }
+                 updateProgressUI();
+            } else if (mode === 'leaderboard') {
+                refreshLeaderboard();
+            }
+        };
+        
+        window.state = {
+            mode: 'login',
+            currentProblemIndex: 0,
+            guidedCompleted: 0,
+            hintUsed: false,
+            problems: [
+                {
+                    equation: "$$|x - 2| + 4 = 7$$",
+                    solutions: [-1, 5],
+                    steps: [
+                        { text: "Isolate the absolute value expression.", type: 'isolate', answer: "|x-2|=3" },
+                        { text: "Split into two equations.", type: 'split', answers: ["x-2=3", "x-2=-3"] },
+                        { text: "Solve both equations.", type: 'solve', answers: ["-1", "5"] },
+                    ]
+                },
+                {
+                    equation: "$$11 = | -2b + 4 | - 3$$",
+                    solutions: [-5, 9],
+                    steps: [
+                        { text: "Isolate the absolute value expression.", type: 'isolate', answer: "|-2b+4|=14" },
+                        { text: "Split into two equations.", type: 'split', answers: ["-2b+4=14", "-2b+4=-14"] },
+                        { text: "Solve both equations.", type: 'solve', answers: ["-5", "9"] },
+                    ]
+                },
+                {
+                    equation: "$$3|4c + 8| - 1 = 10$$",
+                    solutions: [-13/12, 1],
+                    steps: [
+                        { text: "Isolate the absolute value expression.", type: 'isolate', answer: "3|4c+8|=11" },
+                        { text: "Continue isolating.", type: 'isolate', answer: "|4c+8|=11/3" },
+                        { text: "Split into two equations.", type: 'split', answers: ["4c+8=11/3", "4c+8=-11/3"] },
+                        { text: "Solve both equations.", type: 'solve', answers: ["-13/12", "1"] },
+                    ]
+                },
+                { equation: "$$3|2x + 2| + 10 = 0$$", solutions: ["no solution"] },
+                { equation: "$$1 = |\\frac{1}{2}x + \\frac{1}{3}| - 6$$", solutions: [-14, 40/3] },
+                { equation: "$$4|k + 1| + 11 = 3$$", solutions: ["no solution"] },
+                { equation: "$$-3|m - 5| + 1 = -11$$", solutions: [1, 9] },
+                { equation: "$$22 = |4x + 8| - 2$$", solutions: [-8, 4] },
+                { equation: "$$-2|f - 1| - 3 = -1$$", solutions: ["no solution"] },
+                { equation: "$$5|x + 2.5| - 17.5 = 0$$", solutions: [-1, -6] }
+            ],
+            currentGuidedStep: 0,
+            currentGuidedProblemIndex: 0,
+            studentData: {
+                points: 0,
+                guidedProblemsCompleted: 0,
+                independentSolvedCorrectly: 0
+            }
+        };
+
+        const updateProgressUI = () => {
+            const progressElem = document.getElementById('progress-container');
+            if (progressElem) {
+                progressElem.innerHTML = `
+                    <p><strong>Points:</strong> ${state.studentData.points}</p>
+                    <p><strong>Guided Problems Completed:</strong> ${state.studentData.guidedProblemsCompleted}</p>
+                    <p><strong>Independent Solved:</strong> ${state.studentData.independentSolvedCorrectly}</p>
+                `;
+            }
+        };
+
+        window.loadGuidedProblem = () => {
+            const problemData = state.problems[state.studentData.guidedProblemsCompleted];
+            if (!problemData) {
+                 renderUI('transition');
+                 return;
+            }
+
+            const guidedContainer = document.getElementById('guided-container');
+            guidedContainer.innerHTML = `
+                <div id="guided-problem" class="bg-gray-200 p-6 rounded-xl mb-6">
+                    <h2 class="text-2xl font-semibold text-gray-700">${problemData.equation}</h2>
+                </div>
+                <div id="guided-steps-container"></div>
+            `;
+            state.currentGuidedProblemIndex = state.studentData.guidedProblemsCompleted;
+            state.currentGuidedStep = 0;
+            renderGuidedStep();
+        };
+
+        window.renderGuidedStep = () => {
+            const problem = state.problems[state.currentGuidedProblemIndex];
+            const step = problem.steps[state.currentGuidedStep];
+            const stepContainer = document.getElementById('guided-steps-container');
+            let inputHtml = '';
+            
+            const problemMathJax = `<h2 class="text-2xl font-semibold text-gray-700">${problem.equation}</h2>`;
+            document.getElementById('guided-problem').innerHTML = problemMathJax;
+
+            if (step.type === 'split') {
+                 inputHtml = `
+                    <p class="mb-2"><strong>Step ${state.currentGuidedStep + 1}:</strong> ${step.text} Remember to drop the absolute value bars!</p>
+                    <input type="text" id="split-input-1" placeholder="Equation 1 (e.g., x-2=3)" class="p-3 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-blue-500 w-full mb-2">
+                    <input type="text" id="split-input-2" placeholder="Equation 2 (e.g., x-2=-3)" class="p-3 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-blue-500 w-full mb-2">
+                    <button onclick="checkGuidedStep('split')" class="bg-blue-600 text-white font-bold py-3 px-6 rounded-lg shadow-md hover:bg-blue-700 transition-colors duration-200 w-full">Check Equations</button>
+                    <div id="guided-feedback" class="mt-4"></div>
+                `;
+            } else if (step.type === 'solve') {
+                 inputHtml = `
+                    <p class="mb-2"><strong>Step ${state.currentGuidedStep + 1}:</strong> ${step.text}</p>
+                    <input type="text" id="solve-input-1" placeholder="Solution 1" class="p-3 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-blue-500 w-full mb-2">
+                    <input type="text" id="solve-input-2" placeholder="Solution 2" class="p-3 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-blue-500 w-full mb-2">
+                    <button onclick="checkGuidedStep('solve')" class="bg-blue-600 text-white font-bold py-3 px-6 rounded-lg shadow-md hover:bg-blue-700 transition-colors duration-200 w-full">Check Solutions</button>
+                    <div id="guided-feedback" class="mt-4"></div>
+                `;
+            } else {
+                inputHtml = `
+                    <p class="mb-2"><strong>Step ${state.currentGuidedStep + 1}:</strong> ${step.text}</p>
+                    <input type="text" id="step-input" placeholder="Enter the new equation" class="p-3 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-blue-500 w-full mb-2">
+                    <button onclick="checkGuidedStep('isolate')" class="bg-blue-600 text-white font-bold py-3 px-6 rounded-lg shadow-md hover:bg-blue-700 transition-colors duration-200 w-full">Check Step</button>
+                    <div id="guided-feedback" class="mt-4"></div>
+                `;
+            }
+
+            stepContainer.innerHTML = inputHtml;
+            if (typeof MathJax !== 'undefined') {
+                 MathJax.typesetPromise([document.getElementById('guided-problem')]);
+            }
+        };
+
+        window.checkGuidedStep = async (type) => {
+            const problem = state.problems[state.currentGuidedProblemIndex];
+            const step = problem.steps[state.currentGuidedStep];
+            const feedbackElem = document.getElementById('guided-feedback');
+
+            let isCorrect = false;
+            let userAnswers = [];
+            const normalize = (s) => s.replace(/\s/g, '').replace(/[\u2212\u2013\u2014]/g, '-').toLowerCase();
+
+            if (type === 'split') {
+                userAnswers = [normalize(document.getElementById('split-input-1').value), normalize(document.getElementById('split-input-2').value)].sort();
+                const correctAnswers = step.answers.map(normalize).sort();
+                isCorrect = JSON.stringify(userAnswers) === JSON.stringify(correctAnswers);
+            } else if (type === 'solve') {
+                userAnswers = [normalize(document.getElementById('solve-input-1').value), normalize(document.getElementById('solve-input-2').value)].sort();
+                const correctAnswers = step.answers.map(normalize).sort();
+                isCorrect = JSON.stringify(userAnswers) === JSON.stringify(correctAnswers);
+            } else { // isolate
+                 isCorrect = normalize(document.getElementById('step-input').value) === normalize(step.answer);
+            }
+
+            if (isCorrect) {
+                feedbackElem.className = 'mt-4 p-4 rounded-lg bg-green-500 text-white font-semibold flex items-center justify-center';
+                feedbackElem.textContent = "Correct!";
+                
+                if (state.currentGuidedStep + 1 < problem.steps.length) {
+                    state.currentGuidedStep++;
+                    setTimeout(renderGuidedStep, 1500);
+                } else {
+                    feedbackElem.textContent = "Great job! You solved this problem correctly.";
+                    await updateStudentData({ guidedProblemsCompleted: increment(1) });
+                    await updateStudentData({ points: increment(20) }); // Guided problem step completion points
+                    setTimeout(() => {
+                        renderUI('guided');
+                    }, 2000);
+                }
+            } else {
+                feedbackElem.className = 'mt-4 p-4 rounded-lg bg-red-500 text-white font-semibold flex items-center justify-center';
+                feedbackElem.textContent = "Incorrect. Please try again.";
+            }
+             await updateStudentData({ points: increment(10) }); // Points for any interaction
+        };
+        
+        window.loadIndependentProblem = () => {
+             const problem = state.problems[state.currentProblemIndex];
+             const independentContainer = document.getElementById('independent-container');
+             independentContainer.innerHTML = `
+                 <div class="bg-gray-200 p-6 rounded-xl mb-6">
+                     <h2 id="independent-problem" class="text-2xl font-semibold text-gray-700">${problem.equation}</h2>
+                 </div>
+                 <input type="text" id="independent-answer" placeholder="Enter your answer(s), e.g., 5, -1" class="flex-grow p-3 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-blue-500 transition-colors duration-200 w-full mb-4">
+                 <div class="flex flex-col sm:flex-row gap-4 mb-4 items-center">
+                    <button onclick="checkIndependentAnswer()" class="bg-blue-600 text-white font-bold py-3 px-6 rounded-lg shadow-md hover:bg-blue-700 transition-colors duration-200 w-full sm:w-auto">
+                        Check Answer
+                    </button>
+                    <button onclick="getHint()" class="bg-gray-400 text-white font-bold py-3 px-6 rounded-lg shadow-md hover:bg-gray-500 transition-colors duration-200 w-full sm:w-auto">
+                        Get a Hint (-10 Points)
+                    </button>
+                 </div>
+                 <div id="independent-feedback" class="mt-4 p-4 rounded-lg text-white font-semibold min-h-[4rem] flex items-center justify-center text-center transition-all duration-300 ease-in-out"></div>
+             `;
+             state.hintUsed = false;
+             if (typeof MathJax !== 'undefined') {
+                MathJax.typesetPromise([document.getElementById('independent-problem')]);
+            }
+        };
+
+        window.checkIndependentAnswer = async () => {
+            const problem = state.problems[state.currentProblemIndex];
+            const answerInput = document.getElementById('independent-answer');
+            const feedbackElem = document.getElementById('independent-feedback');
+            
+            const normalize = (s) => s.replace(/\s/g, '').replace(/[\u2212\u2013\u2014]/g, '-').toLowerCase();
+            const userAnswer = answerInput.value.split(',').map(s => s.trim()).sort();
+            const correctSolutions = problem.solutions.map(s => s.toString()).sort();
+
+            const isCorrect = userAnswer.length === correctSolutions.length && userAnswer.every((val, index) => normalize(val) === normalize(correctSolutions[index]));
+
+            if (isCorrect) {
+                feedbackElem.className = 'mt-4 p-4 rounded-lg bg-green-500 text-white font-semibold flex items-center justify-center';
+                feedbackElem.textContent = "Correct! You got it right.";
+                
+                let points = state.hintUsed ? 20 : 100;
+                await updateStudentData({ points: increment(points) });
+                
+                if (!state.hintUsed) {
+                    await updateStudentData({ independentSolvedCorrectly: increment(1) });
+                }
+
+                setTimeout(() => {
+                    state.currentProblemIndex++;
+                    renderUI('independent');
+                }, 2000);
+            } else {
+                feedbackElem.className = 'mt-4 p-4 rounded-lg bg-red-500 text-white font-semibold flex items-center justify-center';
+                feedbackElem.textContent = "That's not quite right. Try again or get a hint.";
+            }
+             await updateStudentData({ points: increment(10) }); // Points for any interaction
+        };
+
+        window.getHint = async () => {
+            await updateStudentData({ points: increment(-10) });
+            state.hintUsed = true;
+            
+            const problemText = state.problems[state.currentProblemIndex].equation.replace(/\$\$/g, '');
+            const userTextAnswer = document.getElementById('independent-answer').value;
+            const feedbackElem = document.getElementById('independent-feedback');
+
+            feedbackElem.className = 'mt-4 p-4 rounded-lg bg-blue-500 text-white font-semibold flex items-center justify-center';
+            feedbackElem.textContent = "Getting a hint from the AI...";
+
+            try {
+                const systemPrompt = "You are a friendly math tutor. Provide a single, short, Socratic-style question or a concise hint to guide the user towards the correct answer to an absolute value equation. Do not give the solution.";
+                const userQuery = `The user is trying to solve the problem: ${problemText}. They entered: ${userTextAnswer}. What is a good hint?`;
+                const apiKey = "";
+                const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${apiKey}`;
+
+                const payload = {
+                    contents: [{ parts: [{ text: userQuery }] }],
+                    tools: [{ "google_search": {} }],
+                    systemInstruction: {
+                        parts: [{ text: systemPrompt }]
+                    },
+                };
+
+                const response = await fetch(apiUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                const result = await response.json();
+                const hint = result.candidates?.[0]?.content?.parts?.[0]?.text || "Hmm, I'm having trouble thinking of a hint right now. Try reviewing your steps.";
+                
+                feedbackElem.className = 'mt-4 p-4 rounded-lg bg-blue-500 text-white font-semibold flex items-center justify-center';
+                feedbackElem.textContent = hint;
+            } catch (error) {
+                console.error("Error fetching AI hint:", error);
+                feedbackElem.className = 'mt-4 p-4 rounded-lg bg-gray-500 text-white font-semibold flex items-center justify-center';
+                feedbackElem.textContent = "Sorry, something went wrong while fetching the hint. Please try again.";
+            }
+        };
+
+        window.updateStudentData = async (data) => {
+            const studentDocRef = doc(db, `/artifacts/${appId}/public/data/students`, userId);
+            try {
+                await updateDoc(studentDocRef, data);
+            } catch (e) {
+                console.error("Error updating document:", e);
+            }
+        };
+        
+        onAuthStateChanged(auth, async (user) => {
+            if (user) {
+                const studentDocRef = doc(db, `/artifacts/${appId}/public/data/students`, userId);
+                onSnapshot(studentDocRef, (docSnap) => {
+                    if (docSnap.exists()) {
+                        state.studentData = docSnap.data();
+                        updateProgressUI();
+                        if (state.mode !== 'login') {
+                            renderUI(state.mode);
+                        }
+                    } else {
+                        console.error("No such document!");
+                    }
+                });
+            }
+        });
+
+        window.refreshLeaderboard = () => {
+            const leaderboardList = document.getElementById('leaderboard-list');
+            const leaderboardFeedback = document.getElementById('leaderboard-feedback');
+            const q = query(collection(db, `/artifacts/${appId}/public/data/students`), where("period", "==", userPeriod));
+            
+            onSnapshot(q, (querySnapshot) => {
+                const students = [];
+                querySnapshot.forEach((doc) => {
+                    students.push(doc.data());
+                });
+                students.sort((a, b) => b.points - a.points);
+                
+                leaderboardList.innerHTML = '';
+                students.forEach((student, index) => {
+                    const li = document.createElement('li');
+                    li.className = 'p-3 rounded-lg flex justify-between items-center';
+                    if (student.period === userPeriod) {
+                        li.classList.add('bg-blue-200');
+                    } else {
+                        li.classList.add('bg-gray-100');
+                    }
+                    li.innerHTML = `
+                        <span>${index + 1}. Student ${student.studentNumber}</span>
+                        <span class="font-bold">${student.points} Points</span>
+                    `;
+                    leaderboardList.appendChild(li);
+                });
+                leaderboardFeedback.textContent = `Displaying students from your class: ${userPeriod}`;
+            });
+        };
+
+        window.onload = function() {
+            const script = document.createElement('script');
+            script.src = 'https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js';
+            script.async = true;
+            document.head.appendChild(script);
+        };
+    </script>
+
+    <!-- Login Screen -->
+    <div id="loginScreen" class="flex flex-col items-center justify-center min-h-screen">
+        <div class="bg-white p-8 rounded-2xl shadow-lg w-full max-w-sm text-center">
+            <h1 class="text-3xl font-bold text-gray-800 mb-2">Welcome!</h1>
+            <p class="text-gray-600 mb-6">Enter your student number to begin.</p>
+            <input type="text" id="studentNumberInput" placeholder="Student Number" class="w-full p-3 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-blue-500 transition-colors duration-200 text-center mb-4">
+            <button id="loginButton" class="bg-blue-600 text-white font-bold py-3 px-6 rounded-lg shadow-md hover:bg-blue-700 transition-colors duration-200 w-full">
+                Start Learning
+            </button>
+            <p id="login-feedback" class="mt-4 text-red-500 font-semibold"></p>
+        </div>
+    </div>
+
+    <!-- Guided Screen -->
+    <div id="guidedScreen" class="hidden flex flex-col items-center min-h-screen p-4 sm:p-8">
+         <div class="bg-white p-8 rounded-2xl shadow-lg w-full max-w-xl text-center">
+            <h1 class="text-3xl font-bold text-gray-800 mb-2">Guided Practice</h1>
+            <p class="text-gray-600 mb-6">Follow the steps below to solve the problem.</p>
+            <div id="guided-container"></div>
+            <div id="progress-container" class="mt-8 text-sm text-gray-600 text-left w-full max-w-sm mx-auto p-4 bg-gray-100 rounded-lg"></div>
+            <button onclick="renderUI('leaderboard')" class="mt-6 text-blue-600 hover:text-blue-800 transition-colors duration-200 font-semibold">
+                View Leaderboard
+            </button>
+        </div>
+    </div>
+
+    <!-- Transition Screen -->
+    <div id="transitionScreen" class="hidden flex flex-col items-center justify-center min-h-screen text-center p-4">
+        <div class="bg-white p-8 rounded-2xl shadow-lg w-full max-w-md">
+            <h2 class="text-2xl font-bold text-gray-800 mb-4">You've completed the guided problems!</h2>
+            <p class="text-gray-600 mb-6">Are you ready to practice on your own?</p>
+            <button onclick="renderUI('independent')" class="bg-green-600 text-white font-bold py-3 px-6 rounded-lg shadow-md hover:bg-green-700 transition-colors duration-200 w-full mb-4">
+                Yes, I'm Ready!
+            </button>
+            <button onclick="renderUI('guided')" class="bg-gray-400 text-white font-bold py-3 px-6 rounded-lg shadow-md hover:bg-gray-500 transition-colors duration-200 w-full">
+                Not Yet, I want to review
+            </button>
+        </div>
+    </div>
+
+    <!-- Independent Screen -->
+    <div id="independentScreen" class="hidden flex flex-col items-center min-h-screen p-4 sm:p-8">
+        <div class="bg-white p-8 rounded-2xl shadow-lg w-full max-w-xl text-center">
+            <h1 class="text-3xl font-bold text-gray-800 mb-2">Independent Practice</h1>
+            <p class="text-gray-600 mb-6">Solve the problem completely. No peeking!</p>
+            <div id="independent-container"></div>
+            <div id="progress-container" class="mt-8 text-sm text-gray-600 text-left w-full max-w-sm mx-auto p-4 bg-gray-100 rounded-lg"></div>
+            <button onclick="renderUI('leaderboard')" class="mt-6 text-blue-600 hover:text-blue-800 transition-colors duration-200 font-semibold">
+                View Leaderboard
+            </button>
+        </div>
+    </div>
+
+    <!-- Leaderboard Screen -->
+    <div id="leaderboardScreen" class="hidden flex flex-col items-center min-h-screen p-4 sm:p-8">
+        <div class="bg-white p-8 rounded-2xl shadow-lg w-full max-w-md text-center">
+            <h1 class="text-3xl font-bold text-gray-800 mb-2">Leaderboard</h1>
+            <p id="leaderboard-feedback" class="text-gray-600 mb-4"></p>
+            <ul id="leaderboard-list" class="space-y-2"></ul>
+            <button onclick="renderUI(state.studentData.guidedProblemsCompleted >= 3 ? 'independent' : 'guided')" class="mt-6 bg-blue-600 text-white font-bold py-3 px-6 rounded-lg shadow-md hover:bg-blue-700 transition-colors duration-200 w-full">
+                Back to Learning
+            </button>
+        </div>
+    </div>
+
+</body>
+</html>
